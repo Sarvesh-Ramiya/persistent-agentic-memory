@@ -209,7 +209,7 @@ The web interface (served at `/`) has two tabs:
 ## Design Decisions
 
 **Why Neo4j over a vector DB?**
-Pure vector search retrieves semantically similar nodes but misses relational reasoning. If the graph knows `Sarvesh WORKS_AT Anthropic` and `Anthropic LOCATED_IN San Francisco`, graph traversal surfaces San Francisco when asked about Sarvesh's location — vector search alone cannot do this.
+Pure vector search retrieves semantically similar nodes but misses relational reasoning. If the graph knows `X WORKS_AT Anthropic` and `Anthropic LOCATED_IN San Francisco`, graph traversal surfaces San Francisco when asked about X's location — vector search alone cannot do this.
 
 **Why Rebel over prompting for Reddit?**
 Rebel (`Babelscape/rebel-large`) is a seq2seq model trained on Wikipedia + Wikidata triplet extraction. For biographical text it produces deterministic, consistent relation types without prompt sensitivity. Claude is reserved for genuinely unstructured conversational text.
@@ -218,7 +218,7 @@ Rebel (`Babelscape/rebel-large`) is a seq2seq model trained on Wikipedia + Wikid
 GitHub's API already returns structured data. Sending it to an LLM wastes tokens and introduces nondeterminism. Language → Skill, company → Organization, repo → Project are unambiguous mappings.
 
 **Why dual-scope (user vs global)?**
-Personal facts (`Sarvesh WORKS_AT Anthropic`) should be private. Well-known entities (`Anthropic LOCATED_IN San Francisco`) are shared across all users so they're only stored once and retrieved for anyone who has a connection to them.
+Personal facts (`X WORKS_AT Anthropic`) should be private. Well-known entities (`Anthropic LOCATED_IN San Francisco`) are shared across all users so they're only stored once and retrieved for anyone who has a connection to them.
 
 **Why a User hub node?**
 Without a central hub, ingesting from multiple sources (GitHub, Reddit, chat) creates disconnected components. The User hub ensures the graph is one connected component, enabling full graph traversal from any starting point.
