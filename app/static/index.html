@@ -1,0 +1,1306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Persistent Agentic Memory</title>
+  <script src="https://unpkg.com/cytoscape@3.28.1/dist/cytoscape.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f0f2f5;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Header ── */
+    .header {
+      background: white;
+      border-bottom: 1px solid #e0e0e0;
+      padding: 0 20px;
+      display: flex;
+      align-items: stretch;
+      gap: 0;
+      flex-shrink: 0;
+      height: 44px;
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+    }
+    .header h1 { font-size: 14px; font-weight: 600; color: #1a1a1a; }
+    .header input {
+      padding: 4px 10px;
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      font-size: 12px;
+      outline: none;
+      width: 140px;
+    }
+    .header input:focus { border-color: #2563eb; }
+    .session-badge { font-size: 11px; color: #aaa; font-family: monospace; }
+    .new-session-btn {
+      font-size: 11px; padding: 4px 10px;
+      border: 1px solid #e0e0e0; border-radius: 6px;
+      cursor: pointer; background: white; color: #555;
+    }
+    .new-session-btn:hover { background: #f5f5f5; }
+
+    /* ── Tabs ── */
+    .tabs {
+      display: flex;
+      align-items: stretch;
+    }
+    .tab-btn {
+      padding: 0 20px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #888;
+      border: none;
+      background: none;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      transition: color 0.15s, border-color 0.15s;
+      height: 100%;
+    }
+    .tab-btn:hover { color: #333; }
+    .tab-btn.active { color: #2563eb; border-bottom-color: #2563eb; }
+
+    /* ── Ingest bar ── */
+    .ingest-bar {
+      background: #fafafa;
+      border-bottom: 1px solid #e8e8e8;
+      padding: 7px 20px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .ingest-bar input {
+      flex: 1; padding: 5px 10px;
+      border: 1px solid #e0e0e0; border-radius: 6px;
+      font-size: 12px; outline: none;
+    }
+    .ingest-bar input:focus { border-color: #7c3aed; }
+    .ingest-btn {
+      background: #7c3aed; color: white; border: none;
+      border-radius: 6px; padding: 5px 12px;
+      font-size: 12px; cursor: pointer;
+    }
+    .ingest-btn:hover { background: #6d28d9; }
+    .ingest-btn:disabled { background: #c4b5fd; cursor: not-allowed; }
+    .ingest-status { font-size: 11px; color: #888; min-width: 160px; }
+
+    /* ── Views ── */
+    .view { flex: 1; display: none; overflow: hidden; }
+    .view.active { display: flex; }
+
+    /* ── Chat view ── */
+    #view-chat {
+      flex-direction: row;
+    }
+
+    .chat-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .chat-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-state {
+      text-align: center; color: #aaa;
+      font-size: 13px; margin: auto; line-height: 2;
+    }
+
+    .message { display: flex; flex-direction: column; max-width: 75%; }
+    .message.user  { align-self: flex-end;  align-items: flex-end; }
+    .message.assistant { align-self: flex-start; align-items: flex-start; }
+
+    .bubble {
+      padding: 10px 14px; border-radius: 16px;
+      font-size: 13px; line-height: 1.55; white-space: pre-wrap;
+    }
+    .message.user .bubble {
+      background: #2563eb; color: white; border-bottom-right-radius: 4px;
+    }
+    .message.assistant .bubble {
+      background: white; color: #1a1a1a;
+      border-bottom-left-radius: 4px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+
+    .memory-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .chip {
+      background: #eff6ff; border: 1px solid #bfdbfe; color: #2563eb;
+      padding: 2px 7px; border-radius: 10px; font-size: 10px;
+      max-width: 200px; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis; cursor: default;
+    }
+    .chip.global { background: #f0fdf4; border-color: #bbf7d0; color: #16a34a; }
+
+    .typing {
+      align-self: flex-start; background: white;
+      padding: 10px 14px; border-radius: 16px; border-bottom-left-radius: 4px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08); display: none;
+    }
+    .typing span {
+      display: inline-block; width: 5px; height: 5px;
+      background: #ccc; border-radius: 50%;
+      animation: bounce 1.1s infinite; margin: 0 1px;
+    }
+    .typing span:nth-child(2) { animation-delay: 0.18s; }
+    .typing span:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes bounce {
+      0%,60%,100% { transform: translateY(0); }
+      30% { transform: translateY(-5px); }
+    }
+
+    .input-area {
+      background: white; border-top: 1px solid #e0e0e0;
+      padding: 12px 20px; display: flex; gap: 8px; align-items: flex-end;
+      flex-shrink: 0;
+    }
+    .input-area textarea {
+      flex: 1; border: 1px solid #e0e0e0; border-radius: 12px;
+      padding: 8px 12px; font-size: 13px; font-family: inherit;
+      resize: none; outline: none; line-height: 1.5; max-height: 100px;
+      transition: border-color 0.15s;
+    }
+    .input-area textarea:focus { border-color: #2563eb; }
+    .send-btn {
+      background: #2563eb; color: white; border: none;
+      border-radius: 10px; padding: 8px 16px;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+    }
+    .send-btn:hover { background: #1d4ed8; }
+    .send-btn:disabled { background: #93c5fd; cursor: not-allowed; }
+
+    /* ── Learning sidebar ── */
+    .sidebar {
+      width: 360px;
+      flex-shrink: 0;
+      border-left: 1px solid #e0e0e0;
+      background: #fafafa;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel-header {
+      padding: 10px 16px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #888;
+      background: white;
+      border-bottom: 1px solid #e8e8e8;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .panel-refresh {
+      font-size: 11px; cursor: pointer;
+      color: #2563eb; font-weight: 400;
+      text-transform: none; letter-spacing: 0;
+    }
+
+    .learning-body {
+      flex: 1;
+      padding: 12px 16px;
+      overflow-y: auto;
+    }
+
+    .signals-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .signal-card {
+      background: white;
+      border: 1px solid #e8e8e8;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .signal-label { font-size: 10px; color: #888; margin-bottom: 3px; }
+    .signal-value { font-size: 16px; font-weight: 600; color: #1a1a1a; }
+
+    .signal-bar-wrap {
+      height: 4px; background: #f0f0f0;
+      border-radius: 2px; margin-top: 4px; overflow: hidden;
+    }
+    .signal-bar { height: 100%; border-radius: 2px; background: #2563eb; transition: width 0.4s; }
+    .signal-bar.warn { background: #f59e0b; }
+    .signal-bar.good { background: #16a34a; }
+
+    .hints-box {
+      background: white; border: 1px solid #e8e8e8;
+      border-radius: 8px; padding: 10px 12px;
+      font-size: 12px; color: #444; line-height: 1.7;
+    }
+    .hints-box .no-hints { color: #bbb; font-style: italic; }
+    .hints-box li { margin-left: 14px; margin-bottom: 2px; }
+
+    /* ── Profile connect panel ── */
+    .connect-panel {
+      background: white;
+      border-bottom: 1px solid #e8e8e8;
+      flex-shrink: 0;
+    }
+
+    .connect-panel-header {
+      padding: 8px 16px;
+      font-size: 11px; font-weight: 600;
+      color: #888; text-transform: uppercase; letter-spacing: 0.06em;
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; user-select: none;
+    }
+    .connect-panel-header:hover { background: #fafafa; }
+    .connect-toggle { font-size: 10px; color: #bbb; }
+
+    .connect-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 0 12px 12px;
+    }
+
+    .connect-card {
+      border: 1px solid #e8e8e8;
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .connect-card.connected { border-color: #bbf7d0; background: #f0fdf4; }
+    .connect-card.coming-soon { opacity: 0.6; }
+
+    .connect-card-top {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .connect-icon {
+      width: 22px; height: 22px; border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 13px; flex-shrink: 0;
+    }
+    .connect-platform { font-size: 12px; font-weight: 600; color: #1a1a1a; flex: 1; }
+    .connect-badge {
+      font-size: 10px; padding: 1px 7px; border-radius: 8px;
+      font-weight: 500;
+    }
+    .connect-badge.ok  { background: #dcfce7; color: #16a34a; }
+    .connect-badge.soon { background: #f1f5f9; color: #94a3b8; }
+
+    .connect-row {
+      display: flex; gap: 5px;
+    }
+    .connect-input {
+      flex: 1; padding: 4px 8px;
+      border: 1px solid #e0e0e0; border-radius: 6px;
+      font-size: 11px; outline: none; min-width: 0;
+    }
+    .connect-input:focus { border-color: #2563eb; }
+    .connect-btn {
+      padding: 4px 10px; border-radius: 6px; border: none;
+      font-size: 11px; font-weight: 500; cursor: pointer;
+      background: #2563eb; color: white; white-space: nowrap;
+    }
+    .connect-btn:hover { background: #1d4ed8; }
+    .connect-btn:disabled { background: #93c5fd; cursor: not-allowed; }
+    .connect-status { font-size: 10px; color: #888; min-height: 13px; }
+    .connect-status.ok  { color: #16a34a; }
+    .connect-status.err { color: #ef4444; }
+
+    /* ── Graph view ── */
+    #view-graph {
+      flex-direction: column;
+      background: #1a1a2e;
+    }
+
+    .graph-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 8px 20px;
+      background: #16213e;
+      border-bottom: 1px solid #0f3460;
+      flex-shrink: 0;
+    }
+
+    .graph-toolbar-title {
+      font-size: 12px; font-weight: 600;
+      color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em;
+    }
+
+    .legend-item {
+      display: flex; align-items: center;
+      gap: 6px; font-size: 11px; color: #94a3b8;
+    }
+    .legend-dot {
+      width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    }
+
+    .graph-refresh-btn {
+      margin-left: auto;
+      font-size: 11px; padding: 4px 12px;
+      background: #0f3460; color: #94a3b8;
+      border: 1px solid #1e4080; border-radius: 6px; cursor: pointer;
+    }
+    .graph-refresh-btn:hover { background: #1e4080; color: #cbd5e1; }
+
+    .graph-wrap {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    #cy {
+      flex: 1;
+      background: #1a1a2e;
+    }
+
+    /* Node detail panel */
+    .node-detail {
+      width: 280px;
+      flex-shrink: 0;
+      background: #16213e;
+      border-left: 1px solid #0f3460;
+      padding: 16px;
+      overflow-y: auto;
+      display: none;
+    }
+    .node-detail.visible { display: block; }
+
+    .node-detail-label {
+      font-size: 10px; font-weight: 600; color: #64748b;
+      text-transform: uppercase; letter-spacing: 0.05em;
+      margin-bottom: 4px; margin-top: 12px;
+    }
+    .node-detail-label:first-child { margin-top: 0; }
+
+    .node-detail-value {
+      font-size: 13px; color: #e2e8f0; line-height: 1.6;
+    }
+
+    .node-type-badge {
+      display: inline-block;
+      padding: 2px 8px; border-radius: 10px;
+      font-size: 11px; font-weight: 500;
+    }
+
+    .close-detail {
+      float: right; cursor: pointer;
+      color: #64748b; font-size: 16px; line-height: 1;
+    }
+    .close-detail:hover { color: #94a3b8; }
+
+    .node-count {
+      font-size: 11px; color: #64748b; margin-left: auto;
+    }
+
+    /* ── Enrich bar (graph tab) ── */
+    .enrich-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 20px;
+      background: #0f3460;
+      border-bottom: 1px solid #1e4080;
+      flex-shrink: 0;
+    }
+    .enrich-bar-label {
+      font-size: 11px; font-weight: 600;
+      color: #64748b; text-transform: uppercase;
+      letter-spacing: 0.05em; white-space: nowrap;
+    }
+    .enrich-bar input {
+      padding: 4px 10px;
+      background: #16213e;
+      border: 1px solid #1e4080;
+      border-radius: 6px;
+      font-size: 12px;
+      color: #e2e8f0;
+      outline: none;
+    }
+    .enrich-bar input::placeholder { color: #475569; }
+    .enrich-bar input:focus { border-color: #3b82f6; }
+    .enrich-name { width: 160px; }
+    .enrich-context { flex: 1; }
+    .enrich-btn {
+      background: #3b82f6; color: white; border: none;
+      border-radius: 6px; padding: 5px 14px;
+      font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    .enrich-btn:hover { background: #2563eb; }
+    .enrich-btn:disabled { background: #1e3a5f; color: #475569; cursor: not-allowed; }
+    .enrich-status {
+      font-size: 11px; color: #64748b;
+      white-space: nowrap; min-width: 160px;
+    }
+    .enrich-status.ok { color: #22c55e; }
+    .enrich-status.err { color: #ef4444; }
+
+    /* ── Preview panel ── */
+    .preview-panel {
+      display: none;
+      flex-direction: column;
+      background: #16213e;
+      border-top: 1px solid #0f3460;
+      flex-shrink: 0;
+      max-height: 280px;
+    }
+    .preview-panel.visible { display: flex; }
+
+    .preview-header {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 16px;
+      border-bottom: 1px solid #0f3460;
+      flex-shrink: 0;
+    }
+    .preview-title {
+      font-size: 11px; font-weight: 600; color: #94a3b8;
+      text-transform: uppercase; letter-spacing: 0.05em; flex: 1;
+    }
+    .preview-action-btn {
+      font-size: 11px; padding: 4px 12px; border-radius: 6px;
+      border: none; cursor: pointer; font-weight: 500;
+    }
+    .preview-save-btn { background: #22c55e; color: #0a0f1e; }
+    .preview-save-btn:hover { background: #16a34a; }
+    .preview-save-btn:disabled { background: #1e4030; color: #475569; cursor: not-allowed; }
+    .preview-cancel-btn { background: transparent; color: #64748b; border: 1px solid #334155; }
+    .preview-cancel-btn:hover { color: #94a3b8; }
+
+    .preview-body {
+      overflow-y: auto;
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-content: flex-start;
+    }
+
+    .entity-card {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 5px 8px;
+      transition: border-color 0.15s;
+    }
+    .entity-card.removed {
+      opacity: 0.35;
+      border-color: #1e293b;
+    }
+    .entity-type-pill {
+      font-size: 9px; font-weight: 700;
+      padding: 2px 6px; border-radius: 4px;
+      text-transform: uppercase; letter-spacing: 0.04em;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .entity-name-input {
+      background: transparent;
+      border: none; outline: none;
+      font-size: 12px; color: #e2e8f0;
+      font-family: inherit;
+      width: 120px;
+    }
+    .entity-name-input:focus {
+      border-bottom: 1px solid #3b82f6;
+    }
+    .entity-remove-btn {
+      background: none; border: none;
+      color: #475569; cursor: pointer;
+      font-size: 13px; padding: 0 2px;
+      line-height: 1; flex-shrink: 0;
+    }
+    .entity-remove-btn:hover { color: #ef4444; }
+  </style>
+</head>
+<body>
+
+  <!-- ── Header ── -->
+  <div class="header">
+    <div class="header-left">
+      <h1>Persistent Agentic Memory</h1>
+      <span class="session-badge" id="session-badge"></span>
+      <input type="text" id="user-id" placeholder="user_id" value="sarvesh_01" oninput="refreshSidebar()" />
+      <button class="new-session-btn" onclick="newSession()">New session</button>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" id="tab-chat" onclick="switchTab('chat')">Chat</button>
+      <button class="tab-btn" id="tab-graph" onclick="switchTab('graph')">Graph</button>
+    </div>
+  </div>
+
+  <!-- ── Ingest bar ── -->
+  <div class="ingest-bar">
+    <input type="text" id="ingest-input" placeholder="Tell me something to remember…" />
+    <button class="ingest-btn" id="ingest-btn" onclick="doIngest()">Remember</button>
+    <span class="ingest-status" id="ingest-status"></span>
+  </div>
+
+  <!-- ── Chat view ── -->
+  <div class="view active" id="view-chat">
+    <div class="chat-col">
+      <!-- ── Profile connect panel ── -->
+      <div class="connect-panel" id="connect-panel">
+        <div class="connect-panel-header" onclick="toggleConnectPanel()">
+          Link Profiles
+          <span class="connect-toggle" id="connect-toggle">▲</span>
+        </div>
+        <div class="connect-grid" id="connect-grid">
+          <!-- GitHub -->
+          <div class="connect-card" id="gh-card">
+            <div class="connect-card-top">
+              <div class="connect-icon" style="background:#24292e;color:white">⌥</div>
+              <span class="connect-platform">GitHub</span>
+              <span class="connect-badge ok" id="gh-badge" style="display:none">linked</span>
+            </div>
+            <div class="connect-row">
+              <input class="connect-input" id="gh-input" type="text" placeholder="username" />
+              <button class="connect-btn" id="gh-btn" onclick="connectGitHub()">Link</button>
+            </div>
+            <div class="connect-status" id="gh-status"></div>
+          </div>
+
+          <!-- Reddit -->
+          <div class="connect-card" id="rd-card">
+            <div class="connect-card-top">
+              <div class="connect-icon" style="background:#ff4500;color:white">⬡</div>
+              <span class="connect-platform">Reddit</span>
+              <span class="connect-badge ok" id="rd-badge" style="display:none">linked</span>
+            </div>
+            <div class="connect-row">
+              <input class="connect-input" id="rd-input" type="text" placeholder="u/username" />
+              <button class="connect-btn" id="rd-btn" onclick="connectReddit()">Link</button>
+            </div>
+            <div class="connect-status" id="rd-status"></div>
+          </div>
+
+          <!-- Twitter -->
+          <div class="connect-card coming-soon">
+            <div class="connect-card-top">
+              <div class="connect-icon" style="background:#000;color:white">𝕏</div>
+              <span class="connect-platform">Twitter / X</span>
+              <span class="connect-badge soon">soon</span>
+            </div>
+            <div class="connect-status" style="color:#94a3b8;font-size:10px">Requires OAuth app setup</div>
+          </div>
+
+          <!-- LinkedIn -->
+          <div class="connect-card coming-soon">
+            <div class="connect-card-top">
+              <div class="connect-icon" style="background:#0a66c2;color:white">in</div>
+              <span class="connect-platform">LinkedIn</span>
+              <span class="connect-badge soon">soon</span>
+            </div>
+            <div class="connect-status" style="color:#94a3b8;font-size:10px">Use Settings → Export data</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chat-container" id="chat">
+        <div class="empty-state">
+          <strong>Graph-Augmented Memory Chat</strong><br/>
+          Start talking — memory builds as you go.
+        </div>
+      </div>
+      <div class="typing" id="typing"><span></span><span></span><span></span></div>
+      <div class="input-area">
+        <textarea id="input" placeholder="Type a message… (Enter to send)"
+                  rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+        <button class="send-btn" id="send-btn" onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="panel-header">
+        Adaptive Learning
+        <span class="panel-refresh" onclick="refreshInsights()">↻ refresh</span>
+      </div>
+      <div class="learning-body">
+        <div class="signals-grid" id="signals-grid"></div>
+        <div class="hints-box" id="hints-box">
+          <span class="no-hints">No interaction data yet — start chatting.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Graph view ── -->
+  <div class="view" id="view-graph">
+    <div class="graph-toolbar">
+      <span class="graph-toolbar-title">Memory Graph</span>
+      <div class="legend-item"><div class="legend-dot" style="background:#fbbf24"></div> User</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#3b82f6"></div> Person</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#22c55e"></div> Organization</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div> Location</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#a855f7"></div> Skill</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#06b6d4"></div> Topic</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#f97316"></div> Project</div>
+      <span class="node-count" id="node-count"></span>
+      <button class="graph-refresh-btn" onclick="refreshGraph()">↻ Refresh</button>
+      <button class="graph-refresh-btn" style="color:#ef4444;border-color:#7f1d1d;" onclick="clearGraph()">✕ Clear graph</button>
+    </div>
+    <div class="enrich-bar">
+      <span class="enrich-bar-label">Web Enrich</span>
+      <input class="enrich-name" type="text" id="enrich-name" placeholder="Full name…" />
+      <input class="enrich-context" type="text" id="enrich-context" placeholder="Context: e.g. ML researcher at Google (optional)" />
+      <button class="enrich-btn" id="enrich-btn" onclick="doEnrichPreview()">Preview</button>
+      <span class="enrich-status" id="enrich-status"></span>
+    </div>
+
+    <!-- Preview panel: appears between toolbar and graph -->
+    <div class="preview-panel" id="preview-panel">
+      <div class="preview-header">
+        <span class="preview-title">Review extracted entities — edit or remove before saving</span>
+        <button class="preview-action-btn preview-save-btn" id="preview-save-btn" onclick="doEnrichConfirm()">Save to Graph</button>
+        <button class="preview-action-btn preview-cancel-btn" onclick="closePreview()">Cancel</button>
+      </div>
+      <div class="preview-body" id="preview-body"></div>
+    </div>
+
+    <div class="graph-wrap">
+      <div id="cy"></div>
+      <div class="node-detail" id="node-detail">
+        <span class="close-detail" onclick="closeDetail()">✕</span>
+        <div class="node-detail-label">Content</div>
+        <div class="node-detail-value" id="detail-content"></div>
+        <div class="node-detail-label">Type</div>
+        <div class="node-detail-value" id="detail-type"></div>
+        <div class="node-detail-label">Scope</div>
+        <div class="node-detail-value" id="detail-scope"></div>
+        <div id="detail-sources-section" style="display:none">
+          <div class="node-detail-label">Sources</div>
+          <div class="sources-list" id="detail-sources"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ── Session ──
+    let sessionId = localStorage.getItem('pam_session') || crypto.randomUUID();
+    localStorage.setItem('pam_session', sessionId);
+    document.getElementById('session-badge').textContent = 'session · ' + sessionId.slice(0, 8);
+
+    function newSession() {
+      sessionId = crypto.randomUUID();
+      localStorage.setItem('pam_session', sessionId);
+      document.getElementById('session-badge').textContent = 'session · ' + sessionId.slice(0, 8);
+      document.getElementById('chat').innerHTML = `<div class="empty-state">
+        <strong>New session</strong><br/>Conversation cleared. Memory graph persists.
+      </div>`;
+    }
+
+    function userId() {
+      return document.getElementById('user-id').value.trim() || 'default';
+    }
+
+    // ── Tab switching ──
+    let activeTab = 'chat';
+    function switchTab(tab) {
+      activeTab = tab;
+      document.getElementById('view-chat').classList.toggle('active', tab === 'chat');
+      document.getElementById('view-graph').classList.toggle('active', tab === 'graph');
+      document.getElementById('tab-chat').classList.toggle('active', tab === 'chat');
+      document.getElementById('tab-graph').classList.toggle('active', tab === 'graph');
+      if (tab === 'graph') {
+        refreshGraph();
+        // resize cy after display
+        setTimeout(() => cy && cy.resize(), 50);
+      }
+    }
+
+    // ── Chat helpers ──
+    function handleKey(e) {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    }
+
+    function autoResize(el) {
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 100) + 'px';
+    }
+
+    function appendMessage(role, content, memories) {
+      const chat = document.getElementById('chat');
+      chat.querySelector('.empty-state')?.remove();
+
+      const msg = document.createElement('div');
+      msg.className = `message ${role}`;
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      bubble.textContent = content;
+      msg.appendChild(bubble);
+
+      if (role === 'assistant' && memories?.length) {
+        const chips = document.createElement('div');
+        chips.className = 'memory-chips';
+        memories.forEach(m => {
+          const chip = document.createElement('span');
+          chip.className = 'chip' + (m.scope === 'global' ? ' global' : '');
+          chip.textContent = m.content;
+          chip.title = `[${m.memory_type}] ${m.content}`;
+          chips.appendChild(chip);
+        });
+        msg.appendChild(chips);
+      }
+
+      chat.appendChild(msg);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    // ── Send ──
+    async function sendMessage() {
+      const input = document.getElementById('input');
+      const btn   = document.getElementById('send-btn');
+      const msg   = input.value.trim();
+      if (!msg) return;
+
+      input.value = ''; input.style.height = 'auto';
+      btn.disabled = true;
+      appendMessage('user', msg, null);
+
+      const chat   = document.getElementById('chat');
+      const typing = document.getElementById('typing');
+      chat.appendChild(typing);
+      typing.style.display = 'block';
+      chat.scrollTop = chat.scrollHeight;
+
+      try {
+        const res = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg, user_id: userId(), session_id: sessionId }),
+        });
+        const data = await res.json();
+        typing.style.display = 'none';
+        appendMessage('assistant', data.response, data.memories_used);
+        if (data.session_id !== sessionId) {
+          sessionId = data.session_id;
+          localStorage.setItem('pam_session', sessionId);
+          document.getElementById('session-badge').textContent = 'session · ' + sessionId.slice(0, 8);
+        }
+        refreshInsights();
+      } catch (err) {
+        typing.style.display = 'none';
+        appendMessage('assistant', '⚠ ' + err.message, null);
+      }
+
+      btn.disabled = false;
+      input.focus();
+    }
+
+    // ── Ingest ──
+    async function doIngest() {
+      const input  = document.getElementById('ingest-input');
+      const btn    = document.getElementById('ingest-btn');
+      const status = document.getElementById('ingest-status');
+      const prompt = input.value.trim();
+      if (!prompt) return;
+
+      btn.disabled = true; status.textContent = 'Storing…';
+      try {
+        const res = await fetch('/ingest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, user_id: userId() }),
+        });
+        const data = await res.json();
+        status.textContent = `✓ ${data.memories_stored} stored, ${data.memories_skipped} skipped`;
+        input.value = '';
+        refreshInsights();
+        if (activeTab === 'graph') refreshGraph();
+        setTimeout(() => { status.textContent = ''; }, 3000);
+      } catch (err) { status.textContent = '⚠ ' + err.message; }
+      btn.disabled = false;
+    }
+
+    document.getElementById('ingest-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter') doIngest();
+    });
+
+    // ── Insights panel ──
+    async function refreshInsights() {
+      try {
+        const res = await fetch(`/insights/${userId()}`);
+        const data = await res.json();
+        renderInsights(data);
+      } catch (e) { console.warn('insights fetch failed', e); }
+    }
+
+    function renderInsights(data) {
+      const signals = data.signals || {};
+      const hints   = data.hints   || '';
+      const grid    = document.getElementById('signals-grid');
+      const hintsEl = document.getElementById('hints-box');
+
+      const cards = [
+        { label: 'Turns logged',     value: signals.turn_count ?? '—',  bar: null },
+        { label: 'Avg msg length',   value: signals.avg_message_length ?? '—',
+          bar: Math.min((signals.avg_message_length || 0) / 150, 1), cls: '' },
+        { label: 'Filler rate',      value: signals.filler_rate != null ? (signals.filler_rate * 100).toFixed(0) + '%' : '—',
+          bar: signals.filler_rate ?? 0, cls: signals.filler_rate > 0.35 ? 'warn' : 'good' },
+        { label: 'Correction rate',  value: signals.correction_rate != null ? (signals.correction_rate * 100).toFixed(0) + '%' : '—',
+          bar: signals.correction_rate ?? 0, cls: signals.correction_rate > 0.2 ? 'warn' : 'good' },
+        { label: 'Questions / turn', value: signals.avg_questions_per_turn ?? '—',
+          bar: Math.min((signals.avg_questions_per_turn || 0) / 3, 1), cls: '' },
+        { label: 'Avg response',     value: signals.avg_response_ms != null ? (signals.avg_response_ms / 1000).toFixed(1) + 's' : '—', bar: null },
+      ];
+
+      grid.innerHTML = cards.map(c => `
+        <div class="signal-card">
+          <div class="signal-label">${c.label}</div>
+          <div class="signal-value">${c.value}</div>
+          ${c.bar != null ? `<div class="signal-bar-wrap"><div class="signal-bar ${c.cls}" style="width:${(c.bar * 100).toFixed(0)}%"></div></div>` : ''}
+        </div>
+      `).join('');
+
+      if (hints) {
+        const lines = hints.split('\n').filter(Boolean);
+        hintsEl.innerHTML = '<ul>' + lines.map(l => `<li>${l}</li>`).join('') + '</ul>';
+      } else {
+        hintsEl.innerHTML = '<span class="no-hints">No style hints yet — keep chatting.</span>';
+      }
+    }
+
+    // ── Graph (Cytoscape) ──
+    let cy = null;
+
+    const ENTITY_COLORS = {
+      User:         '#fbbf24',
+      Person:       '#3b82f6',
+      Organization: '#22c55e',
+      Location:     '#f59e0b',
+      Skill:        '#a855f7',
+      Topic:        '#06b6d4',
+      Project:      '#f97316',
+      Event:        '#ec4899',
+      Concept:      '#64748b',
+    };
+
+    function nodeColor(node) {
+      return ENTITY_COLORS[node.entity_type] || '#64748b';
+    }
+
+    function shortLabel(name) {
+      // Entity names are already short — just cap at 16 chars
+      return name.length > 16 ? name.slice(0, 15) + '…' : name;
+    }
+
+    function initCy() {
+      cy = cytoscape({
+        container: document.getElementById('cy'),
+        style: [
+          {
+            selector: 'node',
+            style: {
+              'label': 'data(label)',
+              'font-size': '9px',
+              'text-wrap': 'wrap',
+              'text-max-width': '70px',
+              'text-valign': 'center',
+              'text-halign': 'center',
+              'background-color': 'data(color)',
+              'color': '#fff',
+              'width': 'data(size)',
+              'height': 'data(size)',
+              'border-width': 0,
+              'transition-property': 'border-width border-color',
+              'transition-duration': '0.15s',
+            }
+          },
+          {
+            selector: 'node:selected',
+            style: {
+              'border-width': 3,
+              'border-color': '#fff',
+            }
+          },
+          {
+            selector: 'node.highlighted',
+            style: {
+              'border-width': 3,
+              'border-color': '#fff',
+              'opacity': 1,
+            }
+          },
+          {
+            selector: 'node.faded',
+            style: { 'opacity': 0.25 }
+          },
+          {
+            selector: 'edge',
+            style: {
+              'label': 'data(label)',
+              'font-size': '8px',
+              'width': 1.5,
+              'line-color': '#334155',
+              'target-arrow-color': '#334155',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'color': '#64748b',
+              'text-background-color': '#1a1a2e',
+              'text-background-opacity': 1,
+              'text-background-padding': '2px',
+            }
+          },
+          {
+            selector: 'edge.faded',
+            style: { 'opacity': 0.1 }
+          }
+        ],
+        layout: { name: 'cose', animate: false },
+      });
+
+      cy.on('tap', 'node', function(evt) {
+        const node = evt.target;
+        const data = node.data();
+        showDetail(data);
+
+        // fade unconnected
+        cy.elements().addClass('faded');
+        node.removeClass('faded').addClass('highlighted');
+        node.neighborhood().removeClass('faded');
+      });
+
+      cy.on('tap', function(evt) {
+        if (evt.target === cy) {
+          cy.elements().removeClass('faded highlighted');
+          closeDetail();
+        }
+      });
+    }
+
+    function showDetail(data) {
+      document.getElementById('detail-content').textContent = data.fullContent || data.label;
+      document.getElementById('detail-type').innerHTML =
+        `<span class="node-type-badge" style="background:${data.color}22;color:${data.color}">${data.memType}</span>`;
+      document.getElementById('detail-scope').textContent = data.nodeScope;
+      document.getElementById('node-detail').classList.add('visible');
+    }
+
+    function closeDetail() {
+      document.getElementById('node-detail').classList.remove('visible');
+      document.getElementById('detail-sources-section').style.display = 'none';
+      cy && cy.elements().removeClass('faded highlighted');
+    }
+
+    async function refreshGraph() {
+      try {
+        const res = await fetch(`/graph/${userId()}`);
+        const data = await res.json();
+        renderGraph(data);
+      } catch (e) { console.warn('graph fetch failed', e); }
+    }
+
+    async function clearGraph() {
+      if (!confirm(`Clear all memories for user "${userId()}"? This cannot be undone.`)) return;
+      try {
+        const res = await fetch(`/graph/${userId()}`, { method: 'DELETE' });
+        const data = await res.json();
+        renderGraph({ nodes: [], edges: [] });
+        document.getElementById('node-count').textContent = `Cleared ${data.deleted} nodes`;
+        setTimeout(() => { document.getElementById('node-count').textContent = ''; }, 3000);
+        closeDetail();
+      } catch (e) { console.warn('clear failed', e); }
+    }
+
+    function renderGraph(data) {
+      if (!cy) return;
+      cy.elements().remove();
+      closeDetail();
+
+      const elements = [];
+      data.nodes.forEach(n => {
+        const color = nodeColor(n);
+        const nodeSize = n.entity_type === 'User' ? 64 : n.entity_type === 'Person' ? 52 : 44;
+        elements.push({
+          data: {
+            id: n.id,
+            label: shortLabel(n.name),
+            fullContent: n.name,
+            color,
+            memType: n.entity_type,
+            nodeScope: n.scope,
+            size: nodeSize,
+          }
+        });
+      });
+      data.edges.forEach(e => {
+        elements.push({
+          data: { source: e.source, target: e.target, label: e.label }
+        });
+      });
+
+      cy.add(elements);
+      cy.layout({
+        name: 'cose',
+        animate: true,
+        animationDuration: 500,
+        randomize: true,
+        nodeRepulsion: 8000,
+        idealEdgeLength: 120,
+        edgeElasticity: 100,
+        gravity: 0.25,
+      }).run();
+
+      const n = data.nodes.length;
+      document.getElementById('node-count').textContent = `${n} node${n !== 1 ? 's' : ''}`;
+    }
+
+    // ── Web Enrich — preview / confirm flow ──
+    let _previewData = null;  // {entities, relations} from last preview
+
+    const ENTITY_TYPE_COLORS_DARK = {
+      Person:       { bg: '#1e3a5f', text: '#3b82f6' },
+      Organization: { bg: '#14532d', text: '#22c55e' },
+      Location:     { bg: '#451a03', text: '#f59e0b' },
+      Skill:        { bg: '#3b0764', text: '#a855f7' },
+      Topic:        { bg: '#0c4a6e', text: '#06b6d4' },
+      Project:      { bg: '#431407', text: '#f97316' },
+      Event:        { bg: '#500724', text: '#ec4899' },
+      Concept:      { bg: '#1e293b', text: '#94a3b8' },
+    };
+
+    async function doEnrichPreview() {
+      const name    = document.getElementById('enrich-name').value.trim();
+      const context = document.getElementById('enrich-context').value.trim();
+      const btn     = document.getElementById('enrich-btn');
+      const status  = document.getElementById('enrich-status');
+
+      if (!name) {
+        status.className = 'enrich-status err';
+        status.textContent = 'Enter a name first.';
+        setTimeout(() => { status.textContent = ''; status.className = 'enrich-status'; }, 2000);
+        return;
+      }
+
+      btn.disabled = true;
+      closePreview();
+      status.className = 'enrich-status';
+      status.textContent = `Claude is searching for "${name}"…`;
+
+      try {
+        const res = await fetch(`/enrich/${userId()}/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, context }),
+        });
+        const data = await res.json();
+
+        if (!data.entities || data.entities.length === 0) {
+          status.className = 'enrich-status err';
+          status.textContent = 'Nothing found — try a more specific context.';
+          btn.disabled = false;
+          return;
+        }
+
+        status.textContent = '';
+        status.className = 'enrich-status';
+        _previewData = data;
+        renderPreview(data.entities, data.relations);
+      } catch (err) {
+        status.className = 'enrich-status err';
+        status.textContent = '⚠ ' + err.message;
+      }
+      btn.disabled = false;
+    }
+
+    function renderPreview(entities, relations) {
+      const body = document.getElementById('preview-body');
+      body.innerHTML = '';
+
+      entities.forEach((ent, idx) => {
+        const colors = ENTITY_TYPE_COLORS_DARK[ent.entity_type] || ENTITY_TYPE_COLORS_DARK.Concept;
+        const card = document.createElement('div');
+        card.className = 'entity-card';
+        card.dataset.idx = idx;
+        card.innerHTML = `
+          <span class="entity-type-pill" style="background:${colors.bg};color:${colors.text}">${ent.entity_type}</span>
+          <input class="entity-name-input" value="${ent.name}" data-idx="${idx}" oninput="_previewData.entities[${idx}].name=this.value" />
+          <button class="entity-remove-btn" onclick="toggleEntityCard(${idx})" title="Remove">✕</button>
+        `;
+        body.appendChild(card);
+      });
+
+      document.getElementById('preview-panel').classList.add('visible');
+    }
+
+    function toggleEntityCard(idx) {
+      const card = document.querySelector(`.entity-card[data-idx="${idx}"]`);
+      if (!card) return;
+      const isRemoved = card.classList.toggle('removed');
+      // mark entity for exclusion
+      _previewData.entities[idx]._removed = isRemoved;
+    }
+
+    function closePreview() {
+      document.getElementById('preview-panel').classList.remove('visible');
+      document.getElementById('preview-body').innerHTML = '';
+      _previewData = null;
+    }
+
+    async function doEnrichConfirm() {
+      if (!_previewData) return;
+      const saveBtn = document.getElementById('preview-save-btn');
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving…';
+
+      // Filter out removed entities and remap relation indices
+      const kept = _previewData.entities
+        .map((e, i) => ({ ...e, _origIdx: i }))
+        .filter(e => !e._removed);
+
+      const idxMap = {};
+      kept.forEach((e, newIdx) => { idxMap[e._origIdx] = newIdx; });
+
+      const filteredRelations = (_previewData.relations || [])
+        .filter(r => idxMap[r.subject_index] !== undefined && idxMap[r.object_index] !== undefined)
+        .map(r => ({ ...r, subject_index: idxMap[r.subject_index], object_index: idxMap[r.object_index] }));
+
+      const payload = {
+        entities: kept.map(({ _origIdx, _removed, ...e }) => e),
+        relations: filteredRelations,
+      };
+
+      try {
+        const res = await fetch(`/enrich/${userId()}/confirm`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        const status = document.getElementById('enrich-status');
+        status.className = 'enrich-status ok';
+        status.textContent = `✓ ${data.memories_stored} entities · ${data.relationships_merged} edges saved`;
+        setTimeout(() => { status.textContent = ''; status.className = 'enrich-status'; }, 6000);
+        closePreview();
+        refreshGraph();
+      } catch (err) {
+        document.getElementById('enrich-status').textContent = '⚠ ' + err.message;
+      }
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save to Graph';
+    }
+
+    function refreshSidebar() {
+      refreshInsights();
+    }
+
+    // ── Profile connect panel ──
+    let connectPanelOpen = true;
+
+    function toggleConnectPanel() {
+      connectPanelOpen = !connectPanelOpen;
+      document.getElementById('connect-grid').style.display = connectPanelOpen ? '' : 'none';
+      document.getElementById('connect-toggle').textContent = connectPanelOpen ? '▲' : '▼';
+    }
+
+    async function connectGitHub() {
+      const input  = document.getElementById('gh-input');
+      const btn    = document.getElementById('gh-btn');
+      const status = document.getElementById('gh-status');
+      const username = input.value.trim().replace(/^@/, '');
+      if (!username) { status.className = 'connect-status err'; status.textContent = 'Enter a username'; return; }
+
+      btn.disabled = true;
+      status.className = 'connect-status';
+      status.textContent = 'Fetching…';
+
+      try {
+        const res = await fetch(`/connect/github/${userId()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          status.className = 'connect-status err';
+          status.textContent = data.error;
+        } else {
+          status.className = 'connect-status ok';
+          status.textContent = `✓ ${data.memories_stored} memories from @${data.username}`;
+          document.getElementById('gh-badge').style.display = '';
+          document.getElementById('gh-card').classList.add('connected');
+          input.value = '';
+          if (activeTab === 'graph') refreshGraph();
+          setTimeout(() => { status.textContent = ''; status.className = 'connect-status'; }, 5000);
+        }
+      } catch (err) {
+        status.className = 'connect-status err';
+        status.textContent = '⚠ ' + err.message;
+      }
+      btn.disabled = false;
+    }
+
+    async function connectReddit() {
+      const input  = document.getElementById('rd-input');
+      const btn    = document.getElementById('rd-btn');
+      const status = document.getElementById('rd-status');
+      const raw = input.value.trim().replace(/^u\//, '');
+      if (!raw) { status.className = 'connect-status err'; status.textContent = 'Enter a username'; return; }
+
+      btn.disabled = true;
+      status.className = 'connect-status';
+      status.textContent = 'Fetching…';
+
+      try {
+        const res = await fetch(`/connect/reddit/${userId()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: raw }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          status.className = 'connect-status err';
+          status.textContent = data.error;
+        } else {
+          status.className = 'connect-status ok';
+          status.textContent = `✓ ${data.memories_stored} memories from u/${data.username}`;
+          document.getElementById('rd-badge').style.display = '';
+          document.getElementById('rd-card').classList.add('connected');
+          input.value = '';
+          if (activeTab === 'graph') refreshGraph();
+          setTimeout(() => { status.textContent = ''; status.className = 'connect-status'; }, 5000);
+        }
+      } catch (err) {
+        status.className = 'connect-status err';
+        status.textContent = '⚠ ' + err.message;
+      }
+      btn.disabled = false;
+    }
+
+    // ── Boot ──
+    initCy();
+    refreshInsights();
+  </script>
+</body>
+</html>
