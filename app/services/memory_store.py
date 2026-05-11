@@ -81,7 +81,8 @@ RETURN a.name        AS subject,
        a.entity_type AS subject_type,
        r.relation    AS relation,
        b.name        AS object,
-       b.entity_type AS object_type
+       b.entity_type AS object_type,
+       coalesce(r.inferred, false) AS inferred
 """
 
 _FETCH_GRAPH_NODES = """

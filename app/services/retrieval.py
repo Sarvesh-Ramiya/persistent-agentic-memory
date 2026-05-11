@@ -1,6 +1,7 @@
 from app.services.embedding import embed
 from app.services.memory_store import vector_search, graph_hop, fetch_triples
 from app.services.reranker import rerank
+from app.services.graph_reasoner import reason
 
 RELEVANCE_THRESHOLD = 0.40
 
@@ -20,17 +21,18 @@ def _is_meta_query(query: str) -> bool:
 
 
 def _entity_text(node: dict) -> str:
-    """Short text representation used for reranking."""
     return f"{node['entity_type']}: {node['name']}"
 
 
 def _format_triples(triples: list[dict]) -> str:
     lines = []
     for t in triples:
+        suffix = " [inferred]" if t.get("inferred") else ""
         lines.append(
             f"{t['subject']} ({t['subject_type']}) "
             f"→ {t['relation']} → "
             f"{t['object']} ({t['object_type']})"
+            f"{suffix}"
         )
     return "\n".join(lines)
 
@@ -44,17 +46,40 @@ async def retrieve_context(query: str, user_id: str) -> tuple[str, list[dict]]:
 
     candidates = await vector_search(query_vec, user_scope, top_k=20)
     if not candidates or candidates[0].get("score", 0.0) < RELEVANCE_THRESHOLD:
+        # Still run reasoning even with no vector hits — hub traversal may find direct answers
+        reasoning_ctx, extra_nodes = await reason(query, user_id, user_scope, [])
+        if extra_nodes:
+            top_ids = [n["id"] for n in extra_nodes[:10]]
+            triples = await fetch_triples(top_ids, user_scope)
+            parts = []
+            if reasoning_ctx:
+                parts.append(f"[Symbolic reasoning]\n{reasoning_ctx}")
+            if triples:
+                parts.append(_format_triples(triples))
+            return "\n\n".join(parts) if parts else "", extra_nodes
         return "", []
 
-    # Rerank using entity name + type as the passage
     for c in candidates:
-        c["content"] = _entity_text(c)   # reranker expects a "content" field
+        c["content"] = _entity_text(c)
     relevant = rerank(query, candidates)
     if not relevant:
         return "", []
 
+    # ── Neuro-Symbolic reasoning ──────────────────────────────────────────────
+    # Neural: intent detected from query text
+    # Symbolic: directed traversal + path finding over the graph
+    reasoning_ctx, extra_nodes = await reason(query, user_id, user_scope, relevant[:5])
+
+    # ── Graph hop from vector search seeds ───────────────────────────────────
     seen_ids: set[str] = set()
     all_nodes: list[dict] = []
+
+    # Seed with reasoning-found nodes first (higher priority)
+    for node in extra_nodes:
+        nid = node["id"]
+        if nid not in seen_ids:
+            seen_ids.add(nid)
+            all_nodes.append(node)
 
     for candidate in relevant[:10]:
         nid = candidate["id"]
@@ -72,16 +97,19 @@ async def retrieve_context(query: str, user_id: str) -> tuple[str, list[dict]]:
     all_nodes.sort(key=lambda n: n.get("score", 0.0), reverse=True)
     top_nodes = all_nodes[:20]
 
-    # Fetch directed triples for context — richer than bare entity list
     top_ids = [n["id"] for n in top_nodes]
     triples = await fetch_triples(top_ids, user_scope)
 
-    if triples:
-        context = _format_triples(triples)
-    else:
-        # Fallback: list entities if no relations exist yet
-        context = "\n".join(
-            f"{n['entity_type']}: {n['name']}" for n in top_nodes
-        )
+    # ── Format context: reasoning block + graph triples ───────────────────────
+    parts: list[str] = []
 
+    if reasoning_ctx:
+        parts.append(f"[Symbolic reasoning]\n{reasoning_ctx}")
+
+    if triples:
+        parts.append(_format_triples(triples))
+    elif top_nodes:
+        parts.append("\n".join(f"{n['entity_type']}: {n['name']}" for n in top_nodes))
+
+    context = "\n\n".join(parts)
     return context, top_nodes

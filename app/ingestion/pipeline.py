@@ -4,6 +4,7 @@ from app.services.embedding import embed_batch
 from app.services.memory_store import store_entity, create_entity_relation, ensure_user_hub
 from app.services.ontology import filter_valid_relations
 from app.services.entity_linker import enrich_with_wikidata
+from app.services.graph_reasoner import run_inference, detect_contradiction
 from app.models.memory import EntityNode
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ async def ingest(prompt: str, user_id: str) -> dict:
         indexed.append((node.name, node.entity_type, scope))
         stored_count += 1
 
-    # Create directed relationships
+    # Create directed relationships (with contradiction detection)
     rel_count = 0
     n = len(indexed)
     for rel in relations_data:
@@ -101,14 +102,25 @@ async def ingest(prompt: str, user_id: str) -> dict:
             continue
         from_name, from_type, from_scope = indexed[si]
         to_name,   to_type,   to_scope   = indexed[oi]
+        relation = rel["relation"]
+
+        conflict = await detect_contradiction(from_name, from_type, from_scope, relation, to_name)
+        if conflict:
+            logger.warning(
+                "Contradiction: %s -[%s]-> %s conflicts with existing %s → skipping",
+                from_name, relation, to_name, conflict,
+            )
+            continue
+
         await create_entity_relation(
             from_name=from_name, from_type=from_type, from_scope=from_scope,
             to_name=to_name,     to_type=to_type,     to_scope=to_scope,
-            relation=rel["relation"],
+            relation=relation,
         )
         rel_count += 1
 
     await ensure_user_hub(user_id)
+    await run_inference(f"user_{user_id}")
 
     return {
         "memories_stored":    stored_count,
@@ -153,14 +165,25 @@ async def ingest_structured(entities_data: list[dict], relations_data: list[dict
             continue
         from_name, from_type, from_scope = indexed[si]
         to_name, to_type, to_scope = indexed[oi]
+        relation = rel["relation"]
+
+        conflict = await detect_contradiction(from_name, from_type, from_scope, relation, to_name)
+        if conflict:
+            logger.warning(
+                "Contradiction: %s -[%s]-> %s conflicts with existing %s → skipping",
+                from_name, relation, to_name, conflict,
+            )
+            continue
+
         await create_entity_relation(
             from_name=from_name, from_type=from_type, from_scope=from_scope,
             to_name=to_name, to_type=to_type, to_scope=to_scope,
-            relation=rel["relation"],
+            relation=relation,
         )
         rel_count += 1
 
     await ensure_user_hub(user_id)
+    await run_inference(f"user_{user_id}")
 
     return {
         "memories_stored": stored_count,
